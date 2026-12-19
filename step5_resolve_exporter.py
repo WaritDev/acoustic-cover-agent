@@ -45,8 +45,10 @@ DEFAULT_ACOUSTIC_SUBTITLE_STYLE: dict[str, Any] = {
     "shadow_color": "#1A1411",
     "shadow_alpha": "88",
     "shadow_depth": 2.2,
-    "fade_in_ms": 120,
-    "fade_out_ms": 100,
+    "fade_in_ms": 140,
+    "fade_out_ms": 320,
+    "tail_hold_ms": 380,
+    "min_gap_before_next_ms": 60,
     "max_chars_per_line": 24.0,
     "anticipation_ms": -40,
     "show_title_card": True,
@@ -274,8 +276,10 @@ def generate_ass_content(
     margin_v = int(style["margin_v"])
     outline_w = float(style["outline_width"])
     shadow_d = float(style["shadow_depth"])
-    fade_in = int(style.get("fade_in_ms", 120))
-    fade_out = int(style.get("fade_out_ms", 100))
+    fade_in = int(style.get("fade_in_ms", 140))
+    fade_out = int(style.get("fade_out_ms", 320))
+    tail_hold_s = max(0.0, float(style.get("tail_hold_ms", 380)) / 1000.0)
+    min_gap_s = max(0.0, float(style.get("min_gap_before_next_ms", 60)) / 1000.0)
     max_chars = float(style.get("max_chars_per_line", 24.0))
     karaoke_enabled = bool(style.get("karaoke_enabled", True))
     karaoke_style = str(style.get("karaoke_style", "kf_sweep")).strip().lower()
@@ -323,9 +327,9 @@ def generate_ass_content(
         f"Style: AcousticDuet,{font_name},{font_size},{duet_primary},{duet_secondary},{outline_ass},{shadow_ass},"
         f"{bold},0,0,0,100,100,{spacing:.1f},0,1,{outline_w:.1f},{shadow_d:.1f},2,{margin_l},{margin_r},{margin_v},1\n"
         f"Style: SongTitle,{font_name},{title_size},{title_ass},{title_ass},{outline_ass},{shadow_ass},"
-        f"0,0,0,0,100,100,0.4,0,1,1.8,1.2,8,60,60,0,1\n"
+        f"0,0,0,0,100,100,0.0,0,1,1.8,1.2,8,60,60,0,1\n"
         f"Style: Watermark,{font_name},{wm_size},{wm_ass},{wm_ass},{outline_ass},{shadow_ass},"
-        f"0,0,0,0,100,100,0.8,0,1,1.4,0.9,8,60,60,0,1\n\n"
+        f"0,0,0,0,100,100,0.0,0,1,1.4,0.9,8,60,60,0,1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
@@ -350,13 +354,35 @@ def generate_ass_content(
                 f"{_escape_ass_text(title_label)}"
             )
 
-    for cue in subtitles:
+    for idx_cue, cue in enumerate(subtitles):
         s_t = max(0.0, float(cue["start"]))
-        e_t = max(s_t + 0.15, float(cue["end"]))
+        sung_end = max(s_t + 0.15, float(cue["end"]))
         if total_duration > 0.0:
-            e_t = min(e_t, total_duration)
-            if e_t <= s_t + 0.08:
+            sung_end = min(sung_end, total_duration)
+            if sung_end <= s_t + 0.08:
                 continue
+
+        # Extend visual display past sung_end so fast lines softly linger & fade out smoothly
+        # while karaoke \kf fill stays locked strictly to the singer's real sung_end!
+        next_start = (
+            float(subtitles[idx_cue + 1]["start"])
+            if idx_cue + 1 < len(subtitles)
+            else (total_duration if total_duration > 0.0 else sung_end + tail_hold_s)
+        )
+        max_display_end = max(sung_end, next_start - min_gap_s)
+        if total_duration > 0.0:
+            max_display_end = min(max_display_end, total_duration)
+        display_end = min(sung_end + tail_hold_s, max_display_end) if next_start > sung_end else sung_end
+
+        # Adapt fade-out smoothly to line duration so rapid back-to-back phrases never snap or flicker
+        disp_dur_ms = max(150, int(round((display_end - s_t) * 1000)))
+        eff_fade_in = min(fade_in, max(80, int(disp_dur_ms * 0.18)))
+        has_tight_next = (next_start - sung_end) < 0.12
+        eff_fade_out = min(
+            int(fade_out * (0.65 if has_tight_next else 1.0)),
+            max(120, int(disp_dur_ms * 0.35)),
+        )
+
         tag = str(cue.get("tag", "solo")).lower()
         is_duet = tag in {"duet", "harmony"}
         style_name = "AcousticDuet" if is_duet else "AcousticMain"
@@ -366,16 +392,16 @@ def generate_ass_content(
             active_c = sung_duet if is_duet else sung_main
             base_c = unsung_duet if is_duet else unsung_main
             for w_idx, w in enumerate(words):
-                ws = clamp(float(w.get("start", s_t)), s_t, e_t)
-                we = float(words[w_idx + 1]["start"]) if w_idx + 1 < len(words) else e_t
-                we = clamp(max(ws + 0.04, we), ws + 0.04, e_t)
+                ws = clamp(float(w.get("start", s_t)), s_t, display_end)
+                we = float(words[w_idx + 1]["start"]) if w_idx + 1 < len(words) else display_end
+                we = clamp(max(ws + 0.04, we), ws + 0.04, display_end)
                 fade_tag = ""
                 if w_idx == 0 and w_idx == len(words) - 1:
-                    fade_tag = rf"{{\fad({fade_in},{fade_out})}}"
+                    fade_tag = rf"{{\fad({eff_fade_in},{eff_fade_out})}}"
                 elif w_idx == 0:
-                    fade_tag = rf"{{\fad({fade_in},0)}}"
+                    fade_tag = rf"{{\fad({eff_fade_in},0)}}"
                 elif w_idx == len(words) - 1:
-                    fade_tag = rf"{{\fad(0,{fade_out})}}"
+                    fade_tag = rf"{{\fad(0,{eff_fade_out})}}"
                 toks: list[str] = []
                 for j, tok in enumerate(words):
                     if j > 0:
@@ -390,16 +416,18 @@ def generate_ass_content(
                     f"{fade_tag}{''.join(toks)}"
                 )
         elif karaoke_enabled and words:
-            kf_body = _format_karaoke_kf_line(words, s_t, e_t, max_chars=max_chars)
+            # Lock \kf sweep strictly to [s_t .. sung_end] so the line finishes glowing gold on the beat,
+            # then smoothly lingers & fades out until display_end!
+            kf_body = _format_karaoke_kf_line(words, s_t, sung_end, max_chars=max_chars)
             events.append(
-                f"Dialogue: 3,{_format_ass_ts(s_t)},{_format_ass_ts(e_t)},{style_name},,0,0,0,,"
-                rf"{{\fad({fade_in},{fade_out})}}{kf_body}"
+                f"Dialogue: 3,{_format_ass_ts(s_t)},{_format_ass_ts(display_end)},{style_name},,0,0,0,,"
+                rf"{{\fad({eff_fade_in},{eff_fade_out})}}{kf_body}"
             )
         else:
             wrapped = _balanced_wrap_ass(str(cue["text"]), max_chars=max_chars)
             events.append(
-                f"Dialogue: 3,{_format_ass_ts(s_t)},{_format_ass_ts(e_t)},{style_name},,0,0,0,,"
-                rf"{{\fad({fade_in},{fade_out})}}{wrapped}"
+                f"Dialogue: 3,{_format_ass_ts(s_t)},{_format_ass_ts(display_end)},{style_name},,0,0,0,,"
+                rf"{{\fad({eff_fade_in},{eff_fade_out})}}{wrapped}"
             )
 
     return header + "\n".join(events) + "\n"

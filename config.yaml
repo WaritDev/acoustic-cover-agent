@@ -219,8 +219,10 @@ render:
     shadow_color: "#1A1411"
     shadow_alpha: "88"
     shadow_depth: 2.2
-    fade_in_ms: 120              # Smooth opacity fade \fad(120,100)
-    fade_out_ms: 100
+    fade_in_ms: 140              # Smooth opacity fade-in
+    fade_out_ms: 320             # Silky smooth opacity fade-out (no abrupt cutoff)
+    tail_hold_ms: 380            # Keep finished golden line softly lingering after last sung word (clamped before next line)
+    min_gap_before_next_ms: 60   # Tiny breathing gap before the next line fades in
     max_chars_per_line: 24.0
     anticipation_ms: -40         # -40ms visual anticipation offset
     show_title_card: true

@@ -323,13 +323,18 @@ def test_ass_minimalist_style_thai_safe_and_fcpxml(cfg: dict, tmp_path: Path) ->
     assert color_to_ass_bgr("#FAF6F0", "00") in ass
     assert color_to_ass_bgr("#F3C46D", "00") in ass
     assert color_to_ass_bgr("#241E1A", "00") in ass
-    assert r"\fad(120,100)" in ass
+    assert r"\fad(140,320)" in ass
     assert r"\kf" in ass
+    assert "0:00:05.58" in ass  # 5.20s sung end + 0.38s smooth tail hold!
     assert "@koforwarit" in ass
     assert "แสงจันทร์" in ass
     assert "อยู่ข้างกาย" in ass
     assert ",3.4,2.2,2," in ass  # Outline=3.4, Shadow=2.2, Alignment=2
     assert r"\fscx" not in ass  # No gaming pop/shake tags
+    # Every style MUST use Spacing=0.0 so libass HarfBuzz never collapses Thai tone marks onto vowels
+    for style_line in (ln for ln in ass.splitlines() if ln.startswith("Style: ")):
+        fields = style_line.split(",")
+        assert float(fields[13]) == 0.0, f"Non-zero Spacing breaks Thai marks in {style_line}"
 
     srt = generate_srt_content(subtitles)
     assert "00:00:00,500 --> 00:00:02,800" in srt
