@@ -27,7 +27,7 @@ from typing import Any
 from cover_utils import clamp, to_windows_file_uri, visual_char_len
 
 DEFAULT_ACOUSTIC_SUBTITLE_STYLE: dict[str, Any] = {
-    "font_name": "Anuphan",
+    "font_name": "Prompt Medium",
     "font_size": 68,
     "bold": 0,
     "spacing": 0,

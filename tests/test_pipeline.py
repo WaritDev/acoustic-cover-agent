@@ -57,7 +57,7 @@ def test_config_loads_ai_waritdev_ollama_and_defaults(cfg: dict) -> None:
     assert cfg["audio"]["onset_trim"]["fade_out_seconds"] == pytest.approx(1.20)
     assert cfg["audio"]["mastering"]["loudnorm"]["target_i"] == pytest.approx(-14.0)
     assert cfg["audio"]["mastering"]["loudnorm"]["target_tp"] == pytest.approx(-1.0)
-    assert cfg["render"]["subtitle_style"]["font_name"] in {"Anuphan", "Prompt"}
+    assert cfg["render"]["subtitle_style"]["font_name"] in {"Prompt Medium", "Prompt SemiBold", "Prompt", "Anuphan"}
     assert cfg["render"]["subtitle_style"]["main_color"] == "#FAF6F0"
     assert cfg["render"]["subtitle_style"]["karaoke_enabled"] is True
     assert cfg["render"]["subtitle_style"]["font_size"] >= 64

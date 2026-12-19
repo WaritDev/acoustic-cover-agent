@@ -201,7 +201,7 @@ render:
 
   # Aesthetic Minimalist Acoustic Subtitle Style (Thai diacritic-safe libass settings)
   subtitle_style:
-    font_name: "Anuphan"         # "Anuphan" or "Prompt" (Medium/SemiBold TTF in ./fonts)
+    font_name: "Prompt Medium"   # Static TTF (zero Thai vowel/tone overlap in libass; avoid variable fonts)
     font_size: 68                # Bigger, readable vertical 9:16 lyrics
     bold: 0                      # Keep Bold=0 + Spacing=0 so Thai upper/lower vowels never clip or overlap
     spacing: 0
