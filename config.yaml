@@ -34,6 +34,7 @@ ollama:
   base_url: "https://ai.waritdev.com/v1"
   model: "gemma4:12b"
   api_key: ""                    # Optional; set OLLAMA_API_KEY in .env if reverse proxy requires auth
+  disable_thinking: true         # Disable slow Gemma-4 reasoning tokens for fast strict-JSON formatting
   temperature: 0.1
   timeout_seconds: 120
   verify_ssl: true
@@ -237,6 +238,14 @@ render:
     title_y_px_landscape: 96
     watermark_font_size_landscape: 24
     watermark_y_px_landscape: 50
+
+# Google Drive integration (uses `gdrive` CLI when available, e.g. inside Antigravity)
+google_drive:
+  enabled: true
+  auto_upload: true              # Automatically upload rendered outputs after finishing (skipped on --dry-run)
+  folder_id: "1BxWgQ6MJ4ZJWHQc5mCP4YyaJamOMSxox"
+  output_subfolder: "Rendered"   # Creates/reuses this subfolder inside folder_id
+  upload_subtitles: true         # Upload .srt and .ass alongside .mp4 and .fcpxml
 
 # Manual Telegram Bot Handler (long-polling, triggers ONLY when user sends a video + lyrics)
 telegram:

@@ -117,6 +117,21 @@ def test_musical_onset_trim_retains_lead_in_and_guitar_tail() -> None:
     assert bounds["trim_end"] > 6.5
 
 
+def test_chord_sheet_stripping_keeps_exact_lyrics() -> None:
+    raw = (
+        "Pre-Hook\n"
+        "          |  Am7                    Bm7           |\n"
+        "อยากให้เราสนิทกัน เหมือนจรัญสนิทวงศ์\n"
+        "Hook\n"
+        "                 | G        D          | Em7     Cmaj7 |\n"
+        "[duet] Oh baby       Oh no       Don't make me cry      ขวัญใจอ้ายบักสิเด๋อ\n"
+    )
+    parsed = parse_raw_lyrics_with_tags(raw)
+    assert len(parsed) == 2
+    assert parsed[0] == {"tag": "solo", "text": "อยากให้เราสนิทกัน เหมือนจรัญสนิทวงศ์"}
+    assert parsed[1] == {"tag": "duet", "text": "Oh baby Oh no Don't make me cry ขวัญใจอ้ายบักสิเด๋อ"}
+
+
 def test_lyric_parsing_and_spelling_guard(cfg: dict) -> None:
     raw = "[solo] แสงจันทร์กระจ่างส่องทาง\n[duet] ใจเราคิดถึงกันทุกคืน\nStill thinking of you tonight"
     parsed = parse_raw_lyrics_with_tags(raw)
@@ -325,6 +340,47 @@ def test_telegram_message_parser() -> None:
     assert parsed["aspect"] == "16:9"
     assert "[solo] คืนนี้จันทร์สว่าง" in parsed["lyrics"]
     assert "[duet] ใจเราคิดถึงกัน" in parsed["lyrics"]
+
+
+def test_drive_uploader_creates_subfolder_and_uploads(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from drive_uploader import upload_cover_outputs
+
+    mp4 = tmp_path / "song.mp4"
+    fcpxml = tmp_path / "song.fcpxml"
+    srt = tmp_path / "song.srt"
+    ass = tmp_path / "song.ass"
+    for p in (mp4, fcpxml, srt, ass):
+        p.write_text("x", encoding="utf-8")
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], logger=None):
+        calls.append(cmd)
+        if "ls" in cmd:
+            return SimpleNamespace(stdout="[]")
+        if "mkdir" in cmd:
+            return SimpleNamespace(stdout='{"id": "sub_123"}')
+        return SimpleNamespace(stdout='{"id": "file_ok"}')
+
+    with (
+        patch("drive_uploader.shutil.which", return_value="gdrive"),
+        patch("drive_uploader.run_command", side_effect=fake_run),
+    ):
+        report = upload_cover_outputs(
+            {
+                "mp4_path": str(mp4),
+                "fcpxml_path": str(fcpxml),
+                "srt_path": str(srt),
+                "ass_path": str(ass),
+            },
+            drive_cfg={"folder_id": "parent_999", "output_subfolder": "Rendered", "upload_subtitles": True},
+        )
+    assert report["uploaded"] is True
+    assert report["folder_id"] == "sub_123"
+    assert len(report["files"]) == 4
+    assert any("mkdir" in c for c in calls)
+    assert sum(1 for c in calls if "upload" in c) == 4
 
 
 def test_auto_16_9_preserves_full_frame_and_landscape_layout(cfg: dict, tmp_path: Path) -> None:

@@ -54,6 +54,7 @@ def run_cover_pipeline(
     skip_render: bool = False,
     align_engine_override: str | None = None,
     send_telegram: bool = False,
+    upload_drive: bool = False,
     dry_run: bool = False,
     logger: logging.Logger | None = None,
 ) -> dict[str, Any]:
@@ -247,6 +248,28 @@ def run_cover_pipeline(
         encoding="utf-8",
     )
 
+    drive_cfg = config.get("google_drive") or {}
+    should_upload_drive = (upload_drive or (bool(drive_cfg.get("enabled", False)) and bool(drive_cfg.get("auto_upload", False))))
+    if should_upload_drive and not skip_render and not dry_run:
+        from drive_uploader import upload_cover_outputs
+
+        try:
+            upload_report = upload_cover_outputs(result, drive_cfg=drive_cfg, logger=log)
+            result["drive_upload"] = upload_report
+            (run_dir / "cover_result.json").write_text(
+                json.dumps(result, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            if upload_report.get("uploaded"):
+                log.info(
+                    "Uploaded %d files to Google Drive -> %s",
+                    len(upload_report.get("files") or []),
+                    upload_report.get("folder_url", ""),
+                )
+        except Exception as exc:
+            log.error("Google Drive upload failed (local outputs preserved): %s", exc)
+            result["drive_upload"] = {"uploaded": False, "error": str(exc), "files": []}
+
     if send_telegram and not dry_run:
         from telegram_bot import deliver_result_to_chat
 
@@ -306,6 +329,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--skip-llm", action="store_true", help="Skip Ollama/LLM formatting (use deterministic split)")
     parser.add_argument("--skip-render", action="store_true", help="Export .fcpxml/.srt/.ass without rendering MP4")
     parser.add_argument("--send-telegram", action="store_true", help="Send rendered output to first allowed Telegram chat")
+    parser.add_argument("--upload-drive", action="store_true", help="Upload rendered outputs to configured Google Drive folder")
     parser.add_argument("--dry-run", action="store_true", help="Run analysis & export only without rendering or Telegram")
     return parser.parse_args()
 
@@ -327,6 +351,7 @@ def main() -> int:
         skip_render=args.skip_render,
         align_engine_override=args.align_engine,
         send_telegram=args.send_telegram,
+        upload_drive=args.upload_drive,
         dry_run=args.dry_run,
     )
     return 0

@@ -317,6 +317,29 @@ def _try_whisperx_align(
     return None
 
 
+def _register_windows_cuda_dll_dirs() -> None:
+    """Expose pip-installed nvidia-cublas/cudnn DLL bin folders on Windows before loading ctranslate2."""
+    import os
+    import site
+
+    if os.name != "nt" or not hasattr(os, "add_dll_directory"):
+        return
+    roots = list(site.getsitepackages()) if hasattr(site, "getsitepackages") else []
+    for root in roots:
+        nvidia_dir = Path(root) / "nvidia"
+        if not nvidia_dir.is_dir():
+            continue
+        for bin_dir in nvidia_dir.glob("*/bin"):
+            if bin_dir.is_dir():
+                try:
+                    os.add_dll_directory(str(bin_dir))
+                    bin_str = str(bin_dir)
+                    if bin_str not in os.environ.get("PATH", ""):
+                        os.environ["PATH"] = bin_str + os.pathsep + os.environ.get("PATH", "")
+                except OSError:
+                    pass
+
+
 def _try_faster_whisper_align(
     wav_path: Path,
     lyric_lines: list[dict[str, str]],
@@ -326,6 +349,7 @@ def _try_faster_whisper_align(
     logger: logging.Logger | None = None,
 ) -> list[dict[str, Any]] | None:
     """Use faster-whisper word timestamps to force-align exact ground-truth lines (zero hallucinations)."""
+    _register_windows_cuda_dll_dirs()
     try:
         from faster_whisper import WhisperModel  # type: ignore
     except ImportError:
@@ -352,12 +376,8 @@ def _try_faster_whisper_align(
 
     # Prompt Whisper lightly with exact ground-truth lyrics to stabilize acoustic word timing
     lyric_hint = " ".join(ln["text"] for ln in lyric_lines)[:400]
-    try:
-        try:
-            model = WhisperModel(model_size, device=device, compute_type=compute_type)
-        except Exception:
-            model = WhisperModel(model_size, device="cpu", compute_type="int8")
-
+    def _run_transcribe(dev: str, ctype: str) -> list[dict[str, Any]]:
+        model = WhisperModel(model_size, device=dev, compute_type=ctype)
         segments, _ = model.transcribe(
             clipped,
             language=lang,
@@ -367,10 +387,22 @@ def _try_faster_whisper_align(
             condition_on_previous_text=False,
             vad_filter=False,
         )
-        words: list[dict[str, Any]] = []
+        extracted: list[dict[str, Any]] = []
         for seg in segments:
             for w in getattr(seg, "words", None) or []:
-                words.append({"start": float(w.start), "end": float(w.end), "word": str(w.word)})
+                extracted.append({"start": float(w.start), "end": float(w.end), "word": str(w.word)})
+        return extracted
+
+    try:
+        try:
+            words = _run_transcribe(device, compute_type)
+        except Exception as cuda_exc:
+            if device != "cpu":
+                if logger:
+                    logger.warning("faster-whisper GPU failed (%s); retrying on CPU int8.", cuda_exc)
+                words = _run_transcribe("cpu", "int8")
+            else:
+                raise
         if logger:
             logger.info("faster-whisper extracted %d acoustic word anchors for forced alignment.", len(words))
         if not words:

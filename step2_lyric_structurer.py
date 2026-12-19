@@ -22,13 +22,47 @@ from cover_utils import visual_char_len
 
 _TAG_PREFIX_RE = re.compile(r"^\s*\[(solo|duet|harmony)\]\s*", re.IGNORECASE)
 _INLINE_TAG_RE = re.compile(r"\[(solo|duet|harmony)\]", re.IGNORECASE)
+_SECTION_HEADER_RE = re.compile(
+    r"^\s*\[?\s*(?:intro|outro|verse|pre[\s\-]?hook|post[\s\-]?hook|hook|"
+    r"pre[\s\-]?chorus|post[\s\-]?chorus|chorus|bridge|interlude|"
+    r"instrumental|ending|rap|coda|tag)(?:\s*\d+)?\s*\]?\s*[:\-–—]*\s*$",
+    re.IGNORECASE,
+)
+_CHORD_TOKEN_RE = re.compile(
+    r"^(?:[A-G](?:#|b)?(?:maj|min|m|M|dim|aug|sus|add)?\d*"
+    r"(?:sus\d+|add\d+|maj\d*|min\d*|dim\d*|aug\d*|b\d+|#\d+)*"
+    r"(?:/[A-G](?:#|b)?)?|\|+|/+|\-+|x\d*|\(|\))$",
+    re.IGNORECASE,
+)
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 _THAI_LEADING_VOWELS = set("\u0E40\u0E41\u0E42\u0E43\u0E44")
 
 
+def is_chord_or_section_line(line: str) -> bool:
+    """Return True for standalone song section labels (Hook, Pre-Hook) or guitar chord lines."""
+    stripped = (line or "").strip()
+    if not stripped:
+        return True
+    if _SECTION_HEADER_RE.match(stripped):
+        return True
+    tokens = stripped.split()
+    if not tokens:
+        return True
+    chord_hits = 0
+    non_pipe_tokens = 0
+    for tok in tokens:
+        if not _CHORD_TOKEN_RE.match(tok):
+            return False
+        if not set(tok) <= {"|", "/", "-", "(", ")"}:
+            non_pipe_tokens += 1
+            if re.match(r"^[A-G]", tok):
+                chord_hits += 1
+    return non_pipe_tokens > 0 and chord_hits >= 1
+
+
 def parse_raw_lyrics_with_tags(raw_lyrics: str) -> list[dict[str, str]]:
-    """Parse raw ground-truth lyrics preserving explicit `[solo]` / `[duet]` section tags."""
+    """Parse raw ground-truth lyrics preserving `[solo]` / `[duet]` tags while stripping chord/section lines."""
     lines_out: list[dict[str, str]] = []
     active_tag = "solo"
     for raw_line in (raw_lyrics or "").replace("\r\n", "\n").splitlines():
@@ -42,7 +76,12 @@ def parse_raw_lyrics_with_tags(raw_lyrics: str) -> list[dict[str, str]]:
             line = line[match.end() :].strip()
             if not line:
                 continue
-        lines_out.append({"tag": active_tag, "text": line})
+        if is_chord_or_section_line(line):
+            continue
+        # Collapse wide chord-sheet alignment spaces inside sung lines into clean single spaces
+        line = re.sub(r"\s{2,}", " ", line).strip()
+        if line:
+            lines_out.append({"tag": active_tag, "text": line})
     return lines_out
 
 
@@ -186,6 +225,7 @@ def _call_openai_compat(
     temperature: float = 0.1,
     timeout: int = 120,
     verify_ssl: bool = True,
+    disable_thinking: bool = False,
 ) -> str:
     """Invoke an OpenAI-compatible /chat/completions endpoint (Ollama ai.waritdev.com or DeepSeek)."""
     import requests  # type: ignore
@@ -204,6 +244,9 @@ def _call_openai_compat(
         "temperature": temperature,
         "stream": False,
     }
+    if disable_thinking:
+        payload["reasoning_effort"] = "none"
+        payload["think"] = False
     resp = requests.post(url, headers=headers, json=payload, timeout=timeout, verify=verify_ssl)
     resp.raise_for_status()
     data = resp.json()
@@ -294,6 +337,7 @@ def _invoke_provider(
             temperature=float(cfg.get("temperature", 0.1)),
             timeout=int(cfg.get("timeout_seconds", 120)),
             verify_ssl=bool(cfg.get("verify_ssl", True)),
+            disable_thinking=bool(cfg.get("disable_thinking", True)),
         )
     if provider == "gemini":
         cfg = config.get("gemini") or {}
@@ -334,6 +378,13 @@ def _load_system_prompt(config: dict[str, Any], handle: str, max_chars: int) -> 
         f"NEVER alter spelling. Preserve [solo]/[duet] tags. Output strict JSON with display_title, artist, "
         f"caption (crediting {handle}), and lines ([{{'tag': 'solo|duet', 'text': '...'}}])."
     )
+
+
+_SECRET_PARAM_RE = re.compile(r"([?&](?:key|api_key|token)=)[^&\s]+", re.IGNORECASE)
+
+
+def _redact_secrets(msg: str) -> str:
+    return _SECRET_PARAM_RE.sub(r"\1***", msg or "")
 
 
 def structure_lyrics(
@@ -432,7 +483,7 @@ def structure_lyrics(
             }
         except Exception as exc:
             if logger:
-                logger.warning("LLM provider '%s' failed (%s); trying fallback.", provider, exc)
+                logger.warning("LLM provider '%s' failed (%s); trying fallback.", provider, _redact_secrets(str(exc)))
 
     if logger:
         logger.info("Using deterministic Thai-aware phrase splitter (%d phrases).", len(fallback_lines))
