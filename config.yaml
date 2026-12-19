@@ -248,10 +248,15 @@ render:
 # Google Drive integration (uses `gdrive` CLI when available, e.g. inside Antigravity)
 google_drive:
   enabled: true
-  auto_upload: true              # Automatically upload rendered outputs after finishing (skipped on --dry-run)
+  auto_upload: true              # Automatically upload rendered output after finishing (skipped on --dry-run)
   folder_id: "1BxWgQ6MJ4ZJWHQc5mCP4YyaJamOMSxox"
   output_subfolder: "Rendered"   # Creates/reuses this subfolder inside folder_id
-  upload_subtitles: true         # Upload .srt and .ass alongside .mp4 and .fcpxml
+  upload_only_mp4: true          # Upload ONLY the final .mp4 (skip .fcpxml, .srt, .ass)
+  upload_fcpxml: false
+  upload_subtitles: false
+  clean_output_filename: true    # Save as <song_stem>.mp4 (e.g. เด๋อ.mp4) for exact duplicate detection
+  poll_interval_seconds: 120
+  video_extensions: [".mov", ".mp4", ".mkv", ".webm"]
 
 # Manual Telegram Bot Handler (long-polling, triggers ONLY when user sends a video + lyrics)
 telegram:

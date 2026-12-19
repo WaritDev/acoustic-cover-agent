@@ -378,7 +378,7 @@ def test_telegram_message_parser() -> None:
 
 def test_drive_uploader_creates_subfolder_and_uploads(tmp_path: Path) -> None:
     from types import SimpleNamespace
-    from drive_uploader import upload_cover_outputs
+    from drive_uploader import find_ready_drive_pairs, upload_cover_outputs
 
     mp4 = tmp_path / "song.mp4"
     fcpxml = tmp_path / "song.fcpxml"
@@ -397,6 +397,7 @@ def test_drive_uploader_creates_subfolder_and_uploads(tmp_path: Path) -> None:
             return SimpleNamespace(stdout='{"id": "sub_123"}')
         return SimpleNamespace(stdout='{"id": "file_ok"}')
 
+    # Default MP4-only mode uploads ONLY .mp4 (never .fcpxml, .srt, .ass)
     with (
         patch("drive_uploader.shutil.which", return_value="gdrive"),
         patch("drive_uploader.run_command", side_effect=fake_run),
@@ -408,13 +409,32 @@ def test_drive_uploader_creates_subfolder_and_uploads(tmp_path: Path) -> None:
                 "srt_path": str(srt),
                 "ass_path": str(ass),
             },
-            drive_cfg={"folder_id": "parent_999", "output_subfolder": "Rendered", "upload_subtitles": True},
+            drive_cfg={"folder_id": "parent_999", "output_subfolder": "Rendered", "upload_only_mp4": True},
         )
     assert report["uploaded"] is True
+    assert report["only_mp4"] is True
     assert report["folder_id"] == "sub_123"
-    assert len(report["files"]) == 4
+    assert len(report["files"]) == 1
+    assert report["files"][0]["name"] == "song.mp4"
     assert any("mkdir" in c for c in calls)
-    assert sum(1 for c in calls if "upload" in c) == 4
+    assert sum(1 for c in calls if "upload" in c) == 1
+
+    # Ready pair detection: skips already-rendered (exact & timestamped) and videos missing .txt
+    source_items = [
+        {"id": "v1", "name": "เด๋อ.mov", "mimeType": "video/quicktime"},
+        {"id": "t1", "name": "เด๋อ.txt", "mimeType": "text/plain"},
+        {"id": "v2", "name": "มารักทำไมตอนนี้.mov", "mimeType": "video/quicktime"},
+        {"id": "t2", "name": "มารักทำไมตอนนี้.txt", "mimeType": "text/plain"},
+        {"id": "v3", "name": "รักใครไม่ไหว.mov", "mimeType": "video/quicktime"},
+        {"id": "f1", "name": "Rendered", "mimeType": "application/vnd.google-apps.folder"},
+    ]
+    rendered_items = [
+        {"id": "r1", "name": "2026-12-19_เด๋อ_smooth.mp4", "mimeType": "video/mp4"},
+    ]
+    state = find_ready_drive_pairs(source_items, rendered_items)
+    assert [x["stem"] for x in state["ready"]] == ["มารักทำไมตอนนี้"]
+    assert [x["stem"] for x in state["skipped_rendered"]] == ["เด๋อ"]
+    assert [x["stem"] for x in state["waiting_lyrics"]] == ["รักใครไม่ไหว"]
 
 
 def test_auto_16_9_preserves_full_frame_and_landscape_layout(cfg: dict, tmp_path: Path) -> None:

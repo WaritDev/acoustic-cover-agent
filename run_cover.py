@@ -54,8 +54,9 @@ def run_cover_pipeline(
     skip_render: bool = False,
     align_engine_override: str | None = None,
     send_telegram: bool = False,
-    upload_drive: bool = False,
+    upload_drive: bool | None = None,
     dry_run: bool = False,
+    output_stem_override: str | None = None,
     logger: logging.Logger | None = None,
 ) -> dict[str, Any]:
     """Run the full acoustic cover pipeline sequentially from source video + exact lyrics."""
@@ -87,8 +88,14 @@ def run_cover_pipeline(
 
     run_id = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     date_tag = dt.datetime.now().strftime("%Y-%m-%d")
-    slug = sanitize_slug(title or video_file.stem, max_len=32)
-    package_name = f"{date_tag}_{slug}_{run_id[-6:]}"
+    drive_cfg = config.get("google_drive") or {}
+    if output_stem_override:
+        package_name = sanitize_slug(output_stem_override, max_len=64)
+    elif bool(drive_cfg.get("clean_output_filename", False)):
+        package_name = sanitize_slug(title or video_file.stem, max_len=64)
+    else:
+        slug = sanitize_slug(title or video_file.stem, max_len=32)
+        package_name = f"{date_tag}_{slug}_{run_id[-6:]}"
 
     run_dir = resolved_paths["workspace_dir"] / package_name
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -249,7 +256,12 @@ def run_cover_pipeline(
     )
 
     drive_cfg = config.get("google_drive") or {}
-    should_upload_drive = (upload_drive or (bool(drive_cfg.get("enabled", False)) and bool(drive_cfg.get("auto_upload", False))))
+    if upload_drive is True:
+        should_upload_drive = True
+    elif upload_drive is False:
+        should_upload_drive = False
+    else:
+        should_upload_drive = bool(drive_cfg.get("enabled", False)) and bool(drive_cfg.get("auto_upload", False))
     if should_upload_drive and not skip_render and not dry_run:
         from drive_uploader import upload_cover_outputs
 
@@ -351,7 +363,7 @@ def main() -> int:
         skip_render=args.skip_render,
         align_engine_override=args.align_engine,
         send_telegram=args.send_telegram,
-        upload_drive=args.upload_drive,
+        upload_drive=True if args.upload_drive else None,
         dry_run=args.dry_run,
     )
     return 0
