@@ -1,0 +1,51 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Python virtual environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+
+# Pipeline runtime data, rendered outputs & logs
+cover_data/
+logs/
+*.log
+
+# Raw & rendered media / subtitle artifacts outside tests
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.fcpxml
+*.srt
+*.ass
+*.cube
+
+# Downloaded binary assets (re-fetch with `python scripts/fetch_assets.py`)
+assets/models/*.onnx
+fonts/*.ttf
+fonts/*.otf
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*.tmp

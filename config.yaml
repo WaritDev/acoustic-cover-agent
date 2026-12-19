@@ -1,0 +1,248 @@
+# Acoustic & Vocal Cover Short-Form Video Pipeline Configuration (9:16, 1080x1920 @ 60fps)
+# All relative paths resolve relative to this project directory.
+# Manual trigger only (CLI run_cover.py or Telegram bot handler) — no auto-scheduler.
+
+paths:
+  raw_videos_dir: "C:\\Users\\warit\\Videos\\KoforWarit-Cover"
+  workspace_dir: "./cover_data/Workspace"
+  resolve_imports_dir: "./cover_data/Resolve_Imports"
+  output_dir: "./cover_data/Output_Covers"
+  log_dir: "./logs"
+  fonts_dir: "./fonts"
+  luts_dir: "./assets/luts"
+  models_dir: "./assets/models"
+  yunet_model: "./assets/models/face_detection_yunet_2023mar.onnx"
+  lyric_prompt_file: "./prompts/lyric_structurer_system.txt"
+
+  # Optional custom binary paths if ffmpeg/ffprobe are not on PATH
+  ffmpeg_bin: "ffmpeg"
+  ffprobe_bin: "ffprobe"
+
+creator:
+  handle: "@vequalir"
+  default_caption_hashtags: "#acousticcover #cover #music #singing #vequalir"
+
+# LLM Lyric Structuring (primary: local Ollama endpoint at ai.waritdev.com)
+# Strictly formats user-provided ground-truth lyrics into singable phrases WITHOUT altering spelling.
+llm:
+  primary_provider: "ollama"     # "ollama" | "gemini" | "deepseek"
+  fallback_order: ["gemini", "deepseek"]
+  max_phrase_chars: 24           # Max ~24 visible Thai/English chars per line
+
+ollama:
+  enabled: true
+  base_url: "https://ai.waritdev.com/v1"
+  model: "gemma4:12b"
+  api_key: ""                    # Optional; set OLLAMA_API_KEY in .env if reverse proxy requires auth
+  temperature: 0.1
+  timeout_seconds: 120
+  verify_ssl: true
+
+gemini:
+  enabled: true
+  model: "gemini-2.5-flash"
+  api_key: ""                    # Set GEMINI_API_KEY in .env
+  temperature: 0.1
+  timeout_seconds: 60
+
+deepseek:
+  enabled: true
+  base_url: "https://api.deepseek.com/v1"
+  model: "deepseek-chat"
+  api_key: ""                    # Set DEEPSEEK_API_KEY in .env
+  temperature: 0.1
+  timeout_seconds: 60
+
+# Smart Musical Onset Trimming & Studio Acoustic Mastering Chain
+# Strictly NO noise gates (agate/afftdn/anlmdn) so guitar sustain & vocal breaths stay intact.
+audio:
+  analysis_sample_rate: 16000
+  onset_trim:
+    enabled: true
+    lead_in_seconds: 0.60        # Retain 0.6s natural breath/pick-up before first strum/vocal onset
+    fade_out_seconds: 1.20       # Smooth audio & video fade-out at the end
+    fade_in_seconds: 0.15        # Gentle anti-click ramp at trim start (never cuts breath)
+    tail_pad_seconds: 0.80       # Extra natural decay tail kept after last musical energy above floor
+    hop_ms: 20
+    onset_db_above_floor: 12.0   # Onset threshold above quiet noise floor (RMS + spectral energy)
+    end_db_above_floor: 6.0      # Gentle sustain floor for trailing guitar decay detection
+    min_sustained_ms: 60         # Ignore single stray mic bumps shorter than 60ms
+    max_trim_head_seconds: 30.0  # Safety bound so intros aren't aggressively discarded
+    min_output_seconds: 3.0
+  mastering:
+    sample_rate: 48000
+    highpass_hz: 80.0
+    eq_warmth_hz: 180.0
+    eq_warmth_gain_db: 1.5
+    eq_warmth_q: 1.1
+    eq_mud_hz: 380.0
+    eq_mud_gain_db: -1.5
+    eq_mud_q: 1.4
+    eq_presence_hz: 3500.0
+    eq_presence_gain_db: 1.8
+    eq_presence_q: 1.2
+    eq_air_hz: 10000.0
+    eq_air_gain_db: 1.8
+    eq_air_q: 0.8
+    compressor:
+      threshold_db: -20.0
+      ratio: 2.8
+      attack_ms: 20.0
+      release_ms: 150.0
+      knee_db: 6.0
+      makeup_db: 1.5
+    reverb:
+      enabled: true
+      mode: "aecho"              # "aecho" (light warm room/plate) | "afir" (uses ir_wav_path)
+      wet_mix: 0.10              # ~10% wet tail mix
+      ir_wav_path: ""            # Optional room/plate impulse response WAV for afir mode
+      aecho_in_gain: 0.85
+      aecho_out_gain: 0.78
+      aecho_delays_ms: "42|88|148"
+      aecho_decays: "0.26|0.17|0.10"
+      wet_highpass_hz: 220.0
+      wet_lowpass_hz: 5200.0
+    loudnorm:
+      enabled: true
+      two_pass: true             # Measure integrated loudness first for exact -14.0 LUFS target
+      target_i: -14.0
+      target_tp: -1.0
+      target_lra: 11.0
+
+# Exact Ground-Truth Lyric Forced Alignment (zero hallucinated lyrics)
+alignment:
+  engine: "auto"                 # "auto" (whisperx -> faster-whisper -> energy_dp) | "whisperx" | "faster-whisper" | "energy_dp"
+  model_size: "large-v3"
+  device: "cuda"
+  compute_type: "float16"
+  language: "th"                 # "th" | "en" | "auto"
+  beam_size: 5
+  anticipation_ms: -40           # -40ms visual anticipation offset
+  min_line_duration_ms: 450
+  max_line_duration_ms: 9000
+
+# YuNet 1-2 Performer Subject Framing for 9:16 Vertical Crop
+framing:
+  enabled: true
+  sample_frames: 6
+  min_face_score: 0.55
+  face_cluster_radius: 0.10
+  max_performers: 2
+  # Extend framed center downward so acoustic guitar body stays comfortably in frame
+  guitar_headroom_bias_y: 0.16
+  # Minimum vertical margin above performer heads inside the 9:16 crop
+  top_head_margin_ratio: 0.16
+  fallback_anchor_xy: [0.50, 0.44]
+
+# Earth-Tone Color Grading Presets (+ optional .cube 3D LUT path)
+grading:
+  default_preset: "soft_warm"    # "soft_warm" | "cozy_wood" | "golden_hour" | "none"
+  lut_path: ""                   # Optional path to a .cube 3D LUT file (overrides or stacks with preset)
+  lut_interp: "tetrahedral"
+  presets:
+    soft_warm:
+      description: "Creamy skin tones, gentle warm amber highlights, soft lifted matte blacks, muted cool hues"
+      curves_r: "0/0.025 0.25/0.26 0.50/0.52 0.78/0.80 1/0.97"
+      curves_g: "0/0.020 0.25/0.25 0.50/0.50 0.78/0.78 1/0.955"
+      curves_b: "0/0.032 0.25/0.24 0.50/0.47 0.78/0.73 1/0.91"
+      colorbalance: "rs=0.025:gs=0.008:bs=-0.025:rm=0.030:gm=0.010:bm=-0.028:rh=0.045:gh=0.018:bh=-0.045"
+      eq: "contrast=1.03:brightness=0.01:saturation=0.88:gamma=1.04"
+    cozy_wood:
+      description: "Warm cedar/walnut tones, rich espresso shadows, muted neon greens/blues"
+      curves_r: "0/0.030 0.25/0.265 0.50/0.53 0.78/0.81 1/0.96"
+      curves_g: "0/0.018 0.25/0.245 0.50/0.49 0.78/0.76 1/0.935"
+      curves_b: "0/0.022 0.25/0.22 0.50/0.44 0.78/0.69 1/0.87"
+      colorbalance: "rs=0.040:gs=0.012:bs=-0.040:rm=0.045:gm=0.012:bm=-0.042:rh=0.055:gh=0.018:bh=-0.060"
+      eq: "contrast=1.06:brightness=-0.005:saturation=0.82:gamma=1.02"
+    golden_hour:
+      description: "Honey sunlit highlights, warm glowing skin, velvety matte shadows"
+      curves_r: "0/0.028 0.25/0.27 0.50/0.545 0.78/0.83 1/0.98"
+      curves_g: "0/0.020 0.25/0.255 0.50/0.51 0.78/0.79 1/0.955"
+      curves_b: "0/0.025 0.25/0.22 0.50/0.43 0.78/0.68 1/0.86"
+      colorbalance: "rs=0.035:gs=0.015:bs=-0.035:rm=0.050:gm=0.022:bm=-0.050:rh=0.075:gh=0.032:bh=-0.072"
+      eq: "contrast=1.04:brightness=0.015:saturation=0.90:gamma=1.05"
+    none:
+      description: "Bypass color grading"
+
+# DaVinci Resolve & Output Specs
+# aspect_mode: "auto" keeps 16:9 sources as 1920x1080 (zero crop) and 9:16 sources as 1080x1920.
+resolve_export:
+  aspect_mode: "auto"            # "auto" | "16:9" | "9:16"
+  width: 1080
+  height: 1920
+  landscape_width: 1920
+  landscape_height: 1080
+  fps: 60
+
+# Rendering, Cinematic Motion & Aesthetic Minimalist Subtitle Styling
+render:
+  video_codec: "h264_nvenc"
+  nvenc_preset: "p5"
+  nvenc_cq: 22
+  max_bitrate: "10M"
+  audio_codec: "aac"
+  audio_bitrate: "192k"
+  audio_sample_rate: 48000
+  allow_cpu_fallback: true       # Falls back cleanly to libx264 if NVENC unavailable
+  fade_out_color: "#14100E"      # Soft dark espresso video fade-out (matches subtitle outline)
+
+  # Slow, gentle Cinematic Push-In & Drift (2x supersampled zoompan, zero black borders)
+  cinematic_motion:
+    enabled: true
+    push_in_start: 1.00
+    push_in_peak: 1.09           # 1.00x -> 1.09x over first 3.0s
+    push_in_duration: 3.00
+    easing_curve: "cubic_ease_out"  # "cubic_ease_out" | "sine_ease_out"
+    drift_enabled: true
+    drift_end_zoom: 1.05         # Subtle 1.09x -> 1.05x drift after push-in
+    drift_duration: 18.00        # Drift window length; steady 1.05x tail beyond (saves render time)
+    max_scale: 1.15
+
+  # Aesthetic Minimalist Acoustic Subtitle Style (Thai diacritic-safe libass settings)
+  subtitle_style:
+    font_name: "Anuphan"         # "Anuphan" or "Prompt" (Medium/SemiBold TTF in ./fonts)
+    font_size: 54
+    bold: 0                      # Keep Bold=0 + Spacing=0 so Thai upper/lower vowels never clip or overlap
+    spacing: 0
+    safe_zone_y_pct: 0.70        # Lower-middle safe zone (~70% Y from top)
+    margin_l: 84
+    margin_r: 84
+    main_color: "#FAF6F0"        # Warm Ivory/Cream for main vocals ([solo])
+    duet_color: "#E6C280"        # Soft Warm Gold for [duet] / harmony lines
+    outline_color: "#241E1A"     # Soft dark espresso outline
+    outline_width: 2.8           # Clean 2.8px outline at 1080x1920
+    shadow_color: "#1A1411"
+    shadow_alpha: "88"
+    shadow_depth: 1.8
+    fade_in_ms: 140              # Smooth opacity fade \fad(140,120)
+    fade_out_ms: 120
+    max_chars_per_line: 24.0
+    anticipation_ms: -40         # -40ms visual anticipation offset
+    show_title_card: true
+    title_font_size: 40
+    title_y_px: 230
+    title_duration_seconds: 4.5
+    show_watermark: true
+    watermark_text: "@vequalir"
+    watermark_font_size: 28
+    watermark_y_px: 170
+    watermark_alpha: "55"        # Subtle semi-transparent warm ivory
+    # Landscape 16:9 (1920x1080) layout overrides so lyrics stay clear of performers & guitar
+    font_size_landscape: 46
+    safe_zone_y_pct_landscape: 0.87
+    margin_l_landscape: 120
+    margin_r_landscape: 120
+    max_chars_per_line_landscape: 42.0
+    title_font_size_landscape: 34
+    title_y_px_landscape: 96
+    watermark_font_size_landscape: 24
+    watermark_y_px_landscape: 50
+
+# Manual Telegram Bot Handler (long-polling, triggers ONLY when user sends a video + lyrics)
+telegram:
+  enabled: true
+  bot_token: ""                  # Set TELEGRAM_BOT_TOKEN in .env
+  allowed_chat_ids: []           # Optional allowlist of chat IDs (empty = allow any sender)
+  max_upload_mb: 48.0
+  poll_timeout_seconds: 30
+  send_subtitles: true           # Also attach .srt and .ass alongside .mp4 + .fcpxml
