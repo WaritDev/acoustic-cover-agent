@@ -437,6 +437,45 @@ def test_drive_uploader_creates_subfolder_and_uploads(tmp_path: Path) -> None:
     assert [x["stem"] for x in state["waiting_lyrics"]] == ["รักใครไม่ไหว"]
 
 
+def test_local_drive_sync_watcher_dry_run_and_stability(cfg: dict, tmp_path: Path) -> None:
+    import os
+    import time
+    from drive_watcher import process_local_once
+
+    sync_dir = tmp_path / "GDriveCover"
+    rendered_dir = sync_dir / "Rendered"
+    sync_dir.mkdir()
+    rendered_dir.mkdir()
+
+    # Already rendered song -> skipped
+    (sync_dir / "เด๋อ.mov").write_bytes(b"video")
+    (sync_dir / "เด๋อ.txt").write_text("เนื้อเพลง", encoding="utf-8")
+    (rendered_dir / "2026-12-19_เด๋อ_smooth.mp4").write_bytes(b"mp4")
+
+    # Ready stable pair -> detected as ready
+    old_t = time.time() - 60.0
+    v2 = sync_dir / "สายลม.mov"
+    t2 = sync_dir / "สายลม.txt"
+    v2.write_bytes(b"video2")
+    t2.write_text("Title: สายลม\n---\nเนื้อเพลงสายลม", encoding="utf-8")
+    os.utime(v2, (old_t, old_t))
+    os.utime(t2, (old_t, old_t))
+
+    # Newly modified pair -> held back as still_syncing
+    (sync_dir / "เพลงใหม่.mov").write_bytes(b"video3")
+    (sync_dir / "เพลงใหม่.txt").write_text("เนื้อเพลงใหม่", encoding="utf-8")
+
+    # Missing txt -> waiting_lyrics
+    (sync_dir / "รอเนื้อ.mov").write_bytes(b"video4")
+
+    res = process_local_once(sync_dir, CONFIG_PATH, cfg, dry_run=True)
+    assert res["mode"] == "local_sync"
+    assert res["ready"] == ["สายลม"]
+    assert res["still_syncing"] == ["เพลงใหม่"]
+    assert res["skipped_rendered"] == ["เด๋อ"]
+    assert res["waiting_lyrics"] == ["รอเนื้อ"]
+
+
 def test_auto_16_9_preserves_full_frame_and_landscape_layout(cfg: dict, tmp_path: Path) -> None:
     src_16x9 = {"width": 1920, "height": 1080}
     spec_16 = resolve_output_dimensions(src_16x9, cfg["resolve_export"])

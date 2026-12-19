@@ -245,16 +245,18 @@ render:
     watermark_font_size_landscape: 28
     watermark_y_px_landscape: 48
 
-# Google Drive integration (uses `gdrive` CLI when available, e.g. inside Antigravity)
+# Google Drive integration (Option B: local Google Drive for Desktop sync + Windows Task Scheduler = 0 tokens!)
 google_drive:
   enabled: true
   auto_upload: true              # Automatically upload rendered output after finishing (skipped on --dry-run)
+  local_sync_dir: "G:\\My Drive\\KoforWarit-cover"  # Synced via Google Drive for Desktop (0 tokens!)
   folder_id: "1BxWgQ6MJ4ZJWHQc5mCP4YyaJamOMSxox"
-  output_subfolder: "Rendered"   # Creates/reuses this subfolder inside folder_id
-  upload_only_mp4: true          # Upload ONLY the final .mp4 (skip .fcpxml, .srt, .ass)
+  output_subfolder: "Rendered"   # Creates/reuses this subfolder inside local_sync_dir / folder_id
+  upload_only_mp4: true          # Keep ONLY the final .mp4 in Rendered/ (skip .fcpxml, .srt, .ass)
   upload_fcpxml: false
   upload_subtitles: false
   clean_output_filename: true    # Save as <song_stem>.mp4 (e.g. เด๋อ.mp4) for exact duplicate detection
+  stable_seconds: 15             # Wait until synced files stay unchanged for >=15s before rendering
   poll_interval_seconds: 120
   video_extensions: [".mov", ".mp4", ".mkv", ".webm"]
 

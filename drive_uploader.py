@@ -100,6 +100,48 @@ def find_ready_drive_pairs(
     }
 
 
+def find_ready_local_pairs(
+    local_dir: Path,
+    rendered_dir: Path,
+    video_extensions: set[str] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Scan a locally synced Google Drive folder for ready `<stem>.mov` + `<stem>.txt` pairs."""
+    source_items: list[dict[str, Any]] = []
+    if local_dir.is_dir():
+        for entry in sorted(local_dir.iterdir()):
+            if not entry.is_file():
+                continue
+            try:
+                stat = entry.stat()
+            except OSError:
+                continue
+            source_items.append(
+                {
+                    "id": str(entry.resolve()),
+                    "name": entry.name,
+                    "path": str(entry.resolve()),
+                    "size": stat.st_size,
+                    "mtime": stat.st_mtime,
+                    "modifiedTime": str(stat.st_mtime),
+                }
+            )
+
+    rendered_items: list[dict[str, Any]] = []
+    if rendered_dir.is_dir():
+        for entry in sorted(rendered_dir.iterdir()):
+            if not entry.is_file():
+                continue
+            rendered_items.append(
+                {
+                    "id": str(entry.resolve()),
+                    "name": entry.name,
+                    "path": str(entry.resolve()),
+                }
+            )
+
+    return find_ready_drive_pairs(source_items, rendered_items, video_extensions=video_extensions)
+
+
 def _run_gdrive_with_retry(
     args: list[str],
     gdrive_bin: str = "gdrive",
