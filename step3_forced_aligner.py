@@ -22,12 +22,136 @@ from cover_utils import clamp, release_cuda_memory, visual_char_len
 from step1_onset_trim import _read_wav_mono_float, compute_energy_envelope
 
 
+_THAI_LEADING_VOWELS = set("\u0E40\u0E41\u0E42\u0E43\u0E44")
+
+
 def _norm_token(text: str) -> str:
     return "".join(
         ch.lower()
         for ch in unicodedata.normalize("NFC", text or "")
         if not ch.isspace() and not unicodedata.category(ch).startswith("P")
     )
+
+
+def _tokenize_lyric_words(text: str) -> list[dict[str, str]]:
+    """Split a ground-truth lyric line into Thai/English karaoke word tokens (zero combining-mark splits)."""
+    cleaned = unicodedata.normalize("NFC", text or "").strip()
+    if not cleaned:
+        return []
+    raw_parts = cleaned.split()
+    out: list[dict[str, str]] = []
+    try:
+        from pythainlp.tokenize import word_tokenize  # type: ignore
+
+        def _split_thai(seg: str) -> list[str]:
+            return [t for t in word_tokenize(seg, engine="newmm", keep_whitespace=False) if t]
+    except Exception:
+        def _split_thai(seg: str) -> list[str]:
+            return [seg]
+
+    for p_idx, part in enumerate(raw_parts):
+        base_join = " " if p_idx > 0 else ""
+        has_thai = any("\u0E01" <= ch <= "\u0E5B" for ch in part)
+        tokens = _split_thai(part) if has_thai else [part]
+        for t_idx, tok in enumerate(tokens):
+            if not tok:
+                continue
+            first_ch = tok[0]
+            # Never split combining marks, Mai Yamok, or orphan 1-char consonant onto a separate karaoke tag
+            is_orphan = (
+                len(tok) == 1
+                and "\u0E01" <= tok <= "\u0E4E"
+                and tok not in {"ก็", "ณ"}
+            )
+            if out and (
+                unicodedata.category(first_ch) in {"Mn", "Mc"}
+                or tok in {"ๆ", "!", "?", ".", ","}
+                or (is_orphan and t_idx > 0)
+            ):
+                sep = " " if tok == "ๆ" else ""
+                out[-1]["text"] += f"{sep}{tok}"
+            else:
+                out.append({"text": tok, "join_before": base_join if t_idx == 0 else ""})
+    return out
+
+
+def _build_word_timings_for_line(
+    line_text: str,
+    line_cs: int,
+    line_ce: int,
+    cue_start: float,
+    cue_end: float,
+    gt_to_asr_start: dict[int, float] | None = None,
+    gt_to_asr_end: dict[int, float] | None = None,
+    anticipation_ms: float = -40.0,
+) -> list[dict[str, Any]]:
+    """Produce monotonic lip-synced karaoke word timestamps inside [cue_start, cue_end]."""
+    tokens = _tokenize_lyric_words(line_text)
+    if not tokens:
+        return []
+    ant_s = anticipation_ms / 1000.0
+    span = max(0.15, cue_end - cue_start)
+
+    # First estimate each token's anchor span from matched Whisper character anchors
+    est_bounds: list[tuple[float | None, float | None]] = []
+    cursor_c = line_cs
+    for tok in tokens:
+        norm = _norm_token(tok["text"])
+        t_start_idx = cursor_c
+        t_end_idx = min(line_ce, cursor_c + len(norm))
+        cursor_c = t_end_idx
+        if gt_to_asr_start and gt_to_asr_end and t_end_idx > t_start_idx:
+            ms = [gt_to_asr_start[k] + ant_s for k in range(t_start_idx, t_end_idx) if k in gt_to_asr_start]
+            me = [gt_to_asr_end[k] + ant_s for k in range(t_start_idx, t_end_idx) if k in gt_to_asr_end]
+            if ms and me:
+                est_bounds.append((clamp(min(ms), cue_start, cue_end), clamp(max(me), cue_start, cue_end)))
+                continue
+        est_bounds.append((None, None))
+
+    # Interpolate any unmatched tokens cleanly across neighboring anchors weighted by visual width
+    weights = [max(0.8, visual_char_len(t["text"])) for t in tokens]
+    n = len(tokens)
+    filled: list[tuple[float, float]] = []
+    i = 0
+    while i < n:
+        if est_bounds[i][0] is not None and est_bounds[i][1] is not None:
+            filled.append((float(est_bounds[i][0]), float(est_bounds[i][1])))  # type: ignore[arg-type]
+            i += 1
+            continue
+        j = i
+        while j < n and (est_bounds[j][0] is None or est_bounds[j][1] is None):
+            j += 1
+        left_t = filled[-1][1] if filled else cue_start
+        right_t = float(est_bounds[j][0]) if (j < n and est_bounds[j][0] is not None) else cue_end
+        if right_t <= left_t + 0.04:
+            right_t = min(cue_end, left_t + 0.08 * (j - i))
+        block_w = max(0.8, sum(weights[i:j]))
+        cur = left_t
+        for k in range(i, j):
+            seg_d = (right_t - left_t) * (weights[k] / block_w)
+            filled.append((cur, cur + seg_d))
+            cur += seg_d
+        i = j
+
+    # Ensure strictly monotonic contiguous boundaries inside [cue_start, cue_end]
+    min_w_dur = min(0.06, span / max(1, n))
+    words_out: list[dict[str, Any]] = []
+    prev_end = cue_start
+    for idx, (tok, (ws, we)) in enumerate(zip(tokens, filled)):
+        s_t = cue_start if idx == 0 else clamp(max(prev_end, ws), cue_start, cue_end)
+        remaining = n - 1 - idx
+        max_end = max(s_t + min_w_dur, cue_end - remaining * min_w_dur)
+        e_t = cue_end if idx == n - 1 else clamp(max(s_t + min_w_dur, we), s_t + min_w_dur, max_end)
+        words_out.append(
+            {
+                "text": tok["text"],
+                "join_before": tok["join_before"],
+                "start": round(s_t, 3),
+                "end": round(max(s_t + 0.02, e_t), 3),
+            }
+        )
+        prev_end = e_t
+    return words_out
 
 
 def _align_lines_to_whisper_words(
@@ -130,7 +254,7 @@ def _align_lines_to_whisper_words(
             cur += span
         i = j
 
-    return _finalize_cue_timings(
+    cues = _finalize_cue_timings(
         lyric_lines=lyric_lines,
         raw_intervals=filled_bounds,
         duration=dur,
@@ -139,6 +263,18 @@ def _align_lines_to_whisper_words(
         max_line_ms=max_line_ms,
         engine_label="whisper_forced_align",
     )
+    for cue, (cs, ce) in zip(cues, line_char_spans):
+        cue["words"] = _build_word_timings_for_line(
+            line_text=cue["text"],
+            line_cs=cs,
+            line_ce=ce,
+            cue_start=float(cue["start"]),
+            cue_end=float(cue["end"]),
+            gt_to_asr_start=gt_to_asr_start,
+            gt_to_asr_end=gt_to_asr_end,
+            anticipation_ms=anticipation_ms,
+        )
+    return cues
 
 
 def _finalize_cue_timings(
@@ -180,6 +316,13 @@ def _finalize_cue_timings(
                 "tag": "duet" if line.get("tag", "").lower() in {"duet", "harmony"} else "solo",
                 "text": line["text"],
                 "align_engine": engine_label,
+                "words": _build_word_timings_for_line(
+                    line_text=line["text"],
+                    line_cs=0,
+                    line_ce=0,
+                    cue_start=round(start_t, 3),
+                    cue_end=round(max(start_t + 0.15, end_t), 3),
+                ),
             }
         )
     return cues

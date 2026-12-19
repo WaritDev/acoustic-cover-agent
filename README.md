@@ -1,6 +1,6 @@
 # Acoustic & Vocal Cover Short-Form Video Pipeline (`9:16`, `1080x1920 @ 60fps`)
 
-Standalone, **manually triggered** short-form video pipeline tailored for acoustic guitar & vocal covers (`@vequalir`). Built by recycling and adapting the proven `h264_nvenc`, 2x-supersampled `zoompan`, Thai glyph-safe `libass`, `.fcpxml` DaVinci Resolve export, YuNet detection, and Telegram delivery patterns from `short-highlight-agent`.
+Standalone, **manually triggered** short-form video pipeline tailored for acoustic guitar & vocal covers (`@koforwarit`). Built by recycling and adapting the proven `h264_nvenc`, 2x-supersampled `zoompan`, Thai glyph-safe `libass`, `.fcpxml` DaVinci Resolve export, YuNet detection, and Telegram delivery patterns from `short-highlight-agent`.
 
 ---
 
@@ -12,7 +12,7 @@ Standalone, **manually triggered** short-form video pipeline tailored for acoust
 - **LLM Lyric Structuring (`https://ai.waritdev.com/v1` / `gemma4:12b`):**
   - Formats ground-truth lyrics into singable phrases (max ~24 visible Thai/English chars per line).
   - Strict character-stream spelling guard guarantees the LLM **never alters, drops, or hallucinates** a single character.
-  - Preserves `[solo]` / `[duet]` tags and generates a minimalist title + `@vequalir` credit caption.
+  - Preserves `[solo]` / `[duet]` tags and generates a minimalist title + `@koforwarit` credit caption.
   - Built-in fallback chain: `Ollama (ai.waritdev.com)` → `Gemini` → `DeepSeek` → deterministic Thai word-boundary splitter.
 - **Smart Musical Onset Trim & Studio Acoustic Mastering (Zero Noise Gates):**
   - RMS + spectral-flux envelope detects the first guitar strum or vocal onset, retaining `0.6s` natural lead-in breath/pick-up and adding a `1.2s` smooth audio/video fade-out.
@@ -22,7 +22,7 @@ Standalone, **manually triggered** short-form video pipeline tailored for acoust
   - `whisperX` → `faster-whisper` monotonic anchor alignment → energy-envelope fallback (strictly zero hallucinated lyrics), with `-40ms` visual anticipation.
   - Exports DaVinci Resolve `.fcpxml` (1.9, 1080×1920 @ 60fps), `.srt`, clean `.ass`, and burned-in `cover_burn.ass`.
   - Font: `Anuphan` / `Prompt` (`Bold=0`, `Spacing=0`, NFC normalized for unclipped Thai diacritics).
-  - Warm Ivory (`#FAF6F0`) main vocals, Soft Warm Gold (`#E6C280`) `[duet]`/harmony, Espresso outline (`#241E1A`, `2.8px`), smooth `\fad(140,120)` opacity fade, `~70%` Y safe zone, subtle title & `@vequalir` watermark.
+  - Warm Ivory (`#FAF6F0`) main vocals, Soft Warm Gold (`#E6C280`) `[duet]`/harmony, Espresso outline (`#241E1A`, `2.8px`), smooth `\fad(140,120)` opacity fade, `~70%` Y safe zone, subtle title & `@koforwarit` watermark.
 - **YuNet 1–2 Performer Framing, Earth-Tone Grading & Cinematic Push-In:**
   - Adapts YuNet ONNX face detection to center 1 or 2 performers while biasing downward for acoustic guitar framing.
   - Earth-Tone presets (`soft_warm`, `cozy_wood`, `golden_hour`, `none`) via `curves`, `colorbalance`, `eq`, plus optional `.cube` 3D LUT (`lut3d`).

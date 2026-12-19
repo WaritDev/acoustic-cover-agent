@@ -52,14 +52,16 @@ def cfg() -> dict:
 def test_config_loads_ai_waritdev_ollama_and_defaults(cfg: dict) -> None:
     assert cfg["ollama"]["base_url"] == "https://ai.waritdev.com/v1"
     assert cfg["ollama"]["model"] == "gemma4:12b"
-    assert cfg["creator"]["handle"] == "@vequalir"
+    assert cfg["creator"]["handle"] == "@koforwarit"
     assert cfg["audio"]["onset_trim"]["lead_in_seconds"] == pytest.approx(0.60)
     assert cfg["audio"]["onset_trim"]["fade_out_seconds"] == pytest.approx(1.20)
     assert cfg["audio"]["mastering"]["loudnorm"]["target_i"] == pytest.approx(-14.0)
     assert cfg["audio"]["mastering"]["loudnorm"]["target_tp"] == pytest.approx(-1.0)
     assert cfg["render"]["subtitle_style"]["font_name"] in {"Anuphan", "Prompt"}
     assert cfg["render"]["subtitle_style"]["main_color"] == "#FAF6F0"
-    assert cfg["render"]["subtitle_style"]["duet_color"] == "#E6C280"
+    assert cfg["render"]["subtitle_style"]["karaoke_enabled"] is True
+    assert cfg["render"]["subtitle_style"]["font_size"] >= 64
+    assert cfg["render"]["subtitle_style"]["font_size_landscape"] >= 60
     assert cfg["render"]["subtitle_style"]["outline_color"] == "#241E1A"
 
 
@@ -176,7 +178,7 @@ def test_lyric_parsing_and_spelling_guard(cfg: dict) -> None:
         res_bad = structure_lyrics(raw, title="แสงจันทร์", config=cfg)
     assert "deterministic_lyrics" in res_bad["provider_used"]
     assert verify_spelling_preserved(parsed, res_bad["lines"])
-    assert "@vequalir" in res_bad["caption"]
+    assert "@koforwarit" in res_bad["caption"]
 
 
 def test_deterministic_split_respects_thai_marks_and_max_chars() -> None:
@@ -209,6 +211,10 @@ def test_forced_alignment_zero_hallucination_and_anticipation() -> None:
     # -40ms visual anticipation offset applied
     assert cues[0]["start"] == pytest.approx(1.46, abs=0.02)
     assert cues[1]["start"] == pytest.approx(2.96, abs=0.02)
+    # Word-level karaoke timestamps attached inside each cue
+    assert cues[0]["words"]
+    assert cues[0]["words"][0]["start"] == pytest.approx(cues[0]["start"], abs=0.01)
+    assert cues[0]["words"][-1]["end"] == pytest.approx(cues[0]["end"], abs=0.01)
 
     prop = align_lyrics_proportional(gt_lines, 1.0, 5.0, anticipation_ms=-40.0)
     assert len(prop) == 2
@@ -276,11 +282,33 @@ def test_cinematic_push_in_expression_and_render_command(cfg: dict, tmp_path: Pa
 
 def test_ass_minimalist_style_thai_safe_and_fcpxml(cfg: dict, tmp_path: Path) -> None:
     subtitles = [
-        {"index": 1, "start": 0.5, "end": 2.8, "tag": "solo", "text": "แสงจันทร์คืนนี้งดงาม"},
-        {"index": 2, "start": 2.9, "end": 5.2, "tag": "duet", "text": "มีเธออยู่ข้างกายก็พอ"},
+        {
+            "index": 1,
+            "start": 0.5,
+            "end": 2.8,
+            "tag": "solo",
+            "text": "แสงจันทร์คืนนี้งดงาม",
+            "words": [
+                {"text": "แสงจันทร์", "join_before": "", "start": 0.5, "end": 1.4},
+                {"text": "คืนนี้", "join_before": "", "start": 1.4, "end": 2.1},
+                {"text": "งดงาม", "join_before": "", "start": 2.1, "end": 2.8},
+            ],
+        },
+        {
+            "index": 2,
+            "start": 2.9,
+            "end": 5.2,
+            "tag": "duet",
+            "text": "มีเธออยู่ข้างกายก็พอ",
+            "words": [
+                {"text": "มีเธอ", "join_before": "", "start": 2.9, "end": 3.8},
+                {"text": "อยู่ข้างกาย", "join_before": "", "start": 3.8, "end": 4.7},
+                {"text": "ก็พอ", "join_before": "", "start": 4.7, "end": 5.2},
+            ],
+        },
     ]
     style = resolve_acoustic_style(cfg["render"], cfg["resolve_export"])
-    assert style["margin_v"] == int(round(1920 * 0.30))
+    assert style["margin_v"] == int(round(1920 * (1.0 - 0.72)))
 
     ass = generate_ass_content(
         subtitles=subtitles,
@@ -290,16 +318,17 @@ def test_ass_minimalist_style_thai_safe_and_fcpxml(cfg: dict, tmp_path: Path) ->
         artist="Acoustic",
         total_duration=6.0,
         include_overlays=True,
-        handle="@vequalir",
+        handle="@koforwarit",
     )
     assert color_to_ass_bgr("#FAF6F0", "00") in ass
-    assert color_to_ass_bgr("#E6C280", "00") in ass
+    assert color_to_ass_bgr("#F3C46D", "00") in ass
     assert color_to_ass_bgr("#241E1A", "00") in ass
-    assert r"\fad(140,120)" in ass
-    assert "@vequalir" in ass
-    assert "แสงจันทร์คืนนี้งดงาม" in ass
-    assert "มีเธออยู่ข้างกายก็พอ" in ass
-    assert ",2.8,1.8,2," in ass  # Outline=2.8, Shadow=1.8, Alignment=2
+    assert r"\fad(120,100)" in ass
+    assert r"\kf" in ass
+    assert "@koforwarit" in ass
+    assert "แสงจันทร์" in ass
+    assert "อยู่ข้างกาย" in ass
+    assert ",3.4,2.2,2," in ass  # Outline=3.4, Shadow=2.2, Alignment=2
     assert r"\fscx" not in ass  # No gaming pop/shake tags
 
     srt = generate_srt_content(subtitles)
@@ -404,10 +433,10 @@ def test_auto_16_9_preserves_full_frame_and_landscape_layout(cfg: dict, tmp_path
     assert framing["crop"] == {"x": 0, "y": 0, "w": 1920, "h": 1080}
     assert framing["anchor_xy"][0] == pytest.approx(0.50, abs=0.05)
 
-    # Landscape ASS uses 1920x1080 PlayRes & lower bottom safe zone clear of guitar
+    # Landscape ASS uses 1920x1080 PlayRes & bigger lower bottom safe zone clear of guitar
     l_style = resolve_acoustic_style(cfg["render"], spec_16)
-    assert l_style["font_size"] == 46
-    assert l_style["margin_v"] == int(round(1080 * (1.0 - 0.87)))
+    assert l_style["font_size"] == 62
+    assert l_style["margin_v"] == int(round(1080 * (1.0 - 0.90)))
     ass = generate_ass_content(
         [{"index": 1, "start": 0.5, "end": 3.0, "tag": "solo", "text": "แสงจันทร์คืนนี้งดงาม"}],
         render_cfg=cfg["render"],

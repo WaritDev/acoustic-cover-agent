@@ -186,8 +186,8 @@ def deterministic_phrase_split(
 def build_default_caption(
     title: str,
     artist: str,
-    handle: str = "@vequalir",
-    default_hashtags: str = "#acousticcover #cover #music #singing #vequalir",
+    handle: str = "@koforwarit",
+    default_hashtags: str = "#coversong #cover #เพลงไทย #เพลงเพราะ #koforwarit #fyp",
 ) -> str:
     """Generate a clean, understated minimalist acoustic cover caption."""
     clean_title = (title or "Acoustic Cover").strip()
@@ -398,9 +398,9 @@ def structure_lyrics(
     """Structure ground-truth lyrics using Ollama (gemma4:12b) -> Gemini -> DeepSeek -> deterministic fallback."""
     cfg = config or {}
     creator_cfg = cfg.get("creator") or {}
-    handle = str(creator_cfg.get("handle", "@vequalir"))
+    handle = str(creator_cfg.get("handle", "@koforwarit"))
     default_hashtags = str(
-        creator_cfg.get("default_caption_hashtags", "#acousticcover #cover #music #singing #vequalir")
+        creator_cfg.get("default_caption_hashtags", "#coversong #cover #เพลงไทย #เพลงเพราะ #koforwarit #fyp")
     )
     max_chars = int((cfg.get("llm") or {}).get("max_phrase_chars", 24))
 

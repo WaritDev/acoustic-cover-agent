@@ -19,8 +19,8 @@ paths:
   ffprobe_bin: "ffprobe"
 
 creator:
-  handle: "@vequalir"
-  default_caption_hashtags: "#acousticcover #cover #music #singing #vequalir"
+  handle: "@koforwarit"
+  default_caption_hashtags: "#coversong #cover #เพลงไทย #เพลงเพราะ #koforwarit #fyp"
 
 # LLM Lyric Structuring (primary: local Ollama endpoint at ai.waritdev.com)
 # Strictly formats user-provided ground-truth lyrics into singable phrases WITHOUT altering spelling.
@@ -202,42 +202,46 @@ render:
   # Aesthetic Minimalist Acoustic Subtitle Style (Thai diacritic-safe libass settings)
   subtitle_style:
     font_name: "Anuphan"         # "Anuphan" or "Prompt" (Medium/SemiBold TTF in ./fonts)
-    font_size: 54
+    font_size: 68                # Bigger, readable vertical 9:16 lyrics
     bold: 0                      # Keep Bold=0 + Spacing=0 so Thai upper/lower vowels never clip or overlap
     spacing: 0
-    safe_zone_y_pct: 0.70        # Lower-middle safe zone (~70% Y from top)
-    margin_l: 84
-    margin_r: 84
-    main_color: "#FAF6F0"        # Warm Ivory/Cream for main vocals ([solo])
-    duet_color: "#E6C280"        # Soft Warm Gold for [duet] / harmony lines
+    safe_zone_y_pct: 0.72        # Lower-middle safe zone (~72% Y from top)
+    margin_l: 72
+    margin_r: 72
+    main_color: "#FAF6F0"        # Warm Ivory/Cream unsung base for main vocals ([solo])
+    duet_color: "#E8D5B7"        # Soft Warm Cream base for [duet] / harmony lines
+    karaoke_enabled: true        # Smooth lip-synced karaoke animation from word-level Whisper anchors
+    karaoke_style: "kf_sweep"    # "kf_sweep" (silky 60fps wipe fill) | "word_highlight"
+    karaoke_sung_color: "#F3C46D"      # Warm luminous gold as lyrics are sung ([solo])
+    karaoke_duet_sung_color: "#FFE09E" # Champagne warm gold as duet lyrics are sung ([duet])
     outline_color: "#241E1A"     # Soft dark espresso outline
-    outline_width: 2.8           # Clean 2.8px outline at 1080x1920
+    outline_width: 3.4           # Crisp outline at larger font size
     shadow_color: "#1A1411"
     shadow_alpha: "88"
-    shadow_depth: 1.8
-    fade_in_ms: 140              # Smooth opacity fade \fad(140,120)
-    fade_out_ms: 120
+    shadow_depth: 2.2
+    fade_in_ms: 120              # Smooth opacity fade \fad(120,100)
+    fade_out_ms: 100
     max_chars_per_line: 24.0
     anticipation_ms: -40         # -40ms visual anticipation offset
     show_title_card: true
-    title_font_size: 40
+    title_font_size: 46
     title_y_px: 230
     title_duration_seconds: 4.5
     show_watermark: true
-    watermark_text: "@vequalir"
-    watermark_font_size: 28
+    watermark_text: "@koforwarit"
+    watermark_font_size: 32
     watermark_y_px: 170
-    watermark_alpha: "55"        # Subtle semi-transparent warm ivory
-    # Landscape 16:9 (1920x1080) layout overrides so lyrics stay clear of performers & guitar
-    font_size_landscape: 46
-    safe_zone_y_pct_landscape: 0.87
-    margin_l_landscape: 120
-    margin_r_landscape: 120
+    watermark_alpha: "50"        # Subtle semi-transparent warm ivory
+    # Landscape 16:9 (1920x1080) layout overrides so bigger lyrics stay clear of performers & guitar
+    font_size_landscape: 62
+    safe_zone_y_pct_landscape: 0.90
+    margin_l_landscape: 96
+    margin_r_landscape: 96
     max_chars_per_line_landscape: 42.0
-    title_font_size_landscape: 34
-    title_y_px_landscape: 96
-    watermark_font_size_landscape: 24
-    watermark_y_px_landscape: 50
+    title_font_size_landscape: 40
+    title_y_px_landscape: 98
+    watermark_font_size_landscape: 28
+    watermark_y_px_landscape: 48
 
 # Google Drive integration (uses `gdrive` CLI when available, e.g. inside Antigravity)
 google_drive:

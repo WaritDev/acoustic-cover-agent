@@ -28,32 +28,36 @@ from cover_utils import clamp, to_windows_file_uri, visual_char_len
 
 DEFAULT_ACOUSTIC_SUBTITLE_STYLE: dict[str, Any] = {
     "font_name": "Anuphan",
-    "font_size": 54,
+    "font_size": 68,
     "bold": 0,
     "spacing": 0,
-    "safe_zone_y_pct": 0.70,
-    "margin_l": 84,
-    "margin_r": 84,
+    "safe_zone_y_pct": 0.72,
+    "margin_l": 72,
+    "margin_r": 72,
     "main_color": "#FAF6F0",
-    "duet_color": "#E6C280",
+    "duet_color": "#E8D5B7",
+    "karaoke_enabled": True,
+    "karaoke_style": "kf_sweep",
+    "karaoke_sung_color": "#F3C46D",
+    "karaoke_duet_sung_color": "#FFE09E",
     "outline_color": "#241E1A",
-    "outline_width": 2.8,
+    "outline_width": 3.4,
     "shadow_color": "#1A1411",
     "shadow_alpha": "88",
-    "shadow_depth": 1.8,
-    "fade_in_ms": 140,
-    "fade_out_ms": 120,
+    "shadow_depth": 2.2,
+    "fade_in_ms": 120,
+    "fade_out_ms": 100,
     "max_chars_per_line": 24.0,
     "anticipation_ms": -40,
     "show_title_card": True,
-    "title_font_size": 40,
+    "title_font_size": 46,
     "title_y_px": 230,
     "title_duration_seconds": 4.5,
     "show_watermark": True,
-    "watermark_text": "@vequalir",
-    "watermark_font_size": 28,
+    "watermark_text": "@koforwarit",
+    "watermark_font_size": 32,
     "watermark_y_px": 170,
-    "watermark_alpha": "55",
+    "watermark_alpha": "50",
 }
 
 
@@ -99,15 +103,15 @@ def resolve_acoustic_style(
             "watermark_y_px_landscape": "watermark_y_px",
         }
         defaults_landscape = {
-            "font_size": 46,
-            "safe_zone_y_pct": 0.87,
-            "margin_l": 120,
-            "margin_r": 120,
+            "font_size": 62,
+            "safe_zone_y_pct": 0.90,
+            "margin_l": 96,
+            "margin_r": 96,
             "max_chars_per_line": 42.0,
-            "title_font_size": 34,
-            "title_y_px": 96,
-            "watermark_font_size": 24,
-            "watermark_y_px": 50,
+            "title_font_size": 40,
+            "title_y_px": 98,
+            "watermark_font_size": 28,
+            "watermark_y_px": 48,
         }
         for target_k, default_v in defaults_landscape.items():
             style[target_k] = default_v
@@ -190,6 +194,61 @@ def generate_srt_content(subtitles: list[dict[str, Any]]) -> str:
     return "\n".join(blocks)
 
 
+def _format_karaoke_kf_line(
+    words: list[dict[str, Any]],
+    cue_start: float,
+    cue_end: float,
+    max_chars: float = 42.0,
+) -> str:
+    """Format a smooth lip-synced ASS `\\kf` progressive karaoke line (Thai grapheme-safe)."""
+    if not words:
+        return ""
+    total_cs = max(15, int(round((cue_end - cue_start) * 100)))
+    # Distribute centiseconds monotonically matching word start/end Whisper anchors
+    raw_durs: list[int] = []
+    for idx, w in enumerate(words):
+        ws = float(w.get("start", cue_start))
+        we = float(w.get("end", ws + 0.15))
+        nxt_s = float(words[idx + 1]["start"]) if idx + 1 < len(words) else cue_end
+        dur_s = max(0.04, max(we, nxt_s) - ws) if idx < len(words) - 1 else max(0.05, cue_end - ws)
+        raw_durs.append(max(4, int(round(dur_s * 100))))
+
+    # Scale gently so sum(\kf) matches exact cue duration
+    sum_cs = sum(raw_durs)
+    if sum_cs > 0 and abs(sum_cs - total_cs) > 2:
+        scaled = [max(4, int(round(d * total_cs / float(sum_cs)))) for d in raw_durs]
+        diff = total_cs - sum(scaled)
+        scaled[-1] = max(4, scaled[-1] + diff)
+        raw_durs = scaled
+
+    # Optional balanced 2-line wrap at explicit space if line exceeds max_chars
+    total_vis = sum(visual_char_len(str(w.get("text", ""))) for w in words) + sum(
+        0.5 if w.get("join_before") == " " else 0.0 for w in words[1:]
+    )
+    break_idx: int | None = None
+    if total_vis > max_chars and any(w.get("join_before") == " " for w in words[1:]):
+        best_diff = float("inf")
+        prefix = 0.0
+        for i in range(len(words) - 1):
+            prefix += visual_char_len(str(words[i].get("text", ""))) + (0.5 if i > 0 and words[i].get("join_before") == " " else 0.0)
+            if words[i + 1].get("join_before") != " ":
+                continue
+            diff = abs(prefix - (total_vis - prefix - 0.5))
+            if diff < best_diff:
+                best_diff = diff
+                break_idx = i + 1
+
+    parts: list[str] = []
+    for idx, (w, dur_cs) in enumerate(zip(words, raw_durs)):
+        if idx > 0:
+            if break_idx is not None and idx == break_idx:
+                parts.append(r"\N")
+            else:
+                parts.append(str(w.get("join_before", "")))
+        parts.append(rf"{{\kf{dur_cs}}}{_escape_ass_text(str(w.get('text', '')))}")
+    return "".join(parts)
+
+
 def generate_ass_content(
     subtitles: list[dict[str, Any]],
     render_cfg: dict[str, Any] | None = None,
@@ -198,9 +257,9 @@ def generate_ass_content(
     artist: str = "",
     total_duration: float = 0.0,
     include_overlays: bool = True,
-    handle: str = "@vequalir",
+    handle: str = "@koforwarit",
 ) -> str:
-    """Generate warm minimalist acoustic ASS subtitles safe for Thai vowels & tone marks."""
+    """Generate warm minimalist acoustic ASS subtitles with lip-synced karaoke animation (Thai-safe)."""
     rcfg = resolve_cfg or {}
     width = int(rcfg.get("width", 1080))
     height = int(rcfg.get("height", 1920))
@@ -215,20 +274,30 @@ def generate_ass_content(
     margin_v = int(style["margin_v"])
     outline_w = float(style["outline_width"])
     shadow_d = float(style["shadow_depth"])
-    fade_in = int(style.get("fade_in_ms", 140))
-    fade_out = int(style.get("fade_out_ms", 120))
+    fade_in = int(style.get("fade_in_ms", 120))
+    fade_out = int(style.get("fade_out_ms", 100))
     max_chars = float(style.get("max_chars_per_line", 24.0))
+    karaoke_enabled = bool(style.get("karaoke_enabled", True))
+    karaoke_style = str(style.get("karaoke_style", "kf_sweep")).strip().lower()
 
-    main_ass = color_to_ass_bgr(str(style["main_color"]), "00")
-    duet_ass = color_to_ass_bgr(str(style["duet_color"]), "00")
+    unsung_main = color_to_ass_bgr(str(style["main_color"]), "00")
+    unsung_duet = color_to_ass_bgr(str(style["duet_color"]), "00")
+    sung_main = color_to_ass_bgr(str(style.get("karaoke_sung_color", "#F3C46D")), "00")
+    sung_duet = color_to_ass_bgr(str(style.get("karaoke_duet_sung_color", "#FFE09E")), "00")
     outline_ass = color_to_ass_bgr(str(style["outline_color"]), "00")
     shadow_alpha = str(style.get("shadow_alpha", "88")).strip().upper() or "88"
     shadow_ass = color_to_ass_bgr(str(style["shadow_color"]), shadow_alpha)
 
-    wm_text = str(style.get("watermark_text") or handle or "@vequalir").strip()
+    # In ASS \kf, text starts at SecondaryColour and smoothly sweeps to PrimaryColour
+    main_primary = sung_main if karaoke_enabled else unsung_main
+    main_secondary = unsung_main
+    duet_primary = sung_duet if karaoke_enabled else unsung_duet
+    duet_secondary = unsung_duet
+
+    wm_text = str(style.get("watermark_text") or handle or "@koforwarit").strip()
     wm_size = int(style.get("watermark_font_size", 28))
     wm_y = int(style.get("watermark_y_px", 170))
-    wm_alpha = str(style.get("watermark_alpha", "55")).strip().upper() or "55"
+    wm_alpha = str(style.get("watermark_alpha", "50")).strip().upper() or "50"
     wm_ass = color_to_ass_bgr(str(style["main_color"]), wm_alpha)
 
     title_size = int(style.get("title_font_size", 40))
@@ -249,14 +318,14 @@ def generate_ass_content(
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: AcousticMain,{font_name},{font_size},{main_ass},{main_ass},{outline_ass},{shadow_ass},"
+        f"Style: AcousticMain,{font_name},{font_size},{main_primary},{main_secondary},{outline_ass},{shadow_ass},"
         f"{bold},0,0,0,100,100,{spacing:.1f},0,1,{outline_w:.1f},{shadow_d:.1f},2,{margin_l},{margin_r},{margin_v},1\n"
-        f"Style: AcousticDuet,{font_name},{font_size},{duet_ass},{duet_ass},{outline_ass},{shadow_ass},"
+        f"Style: AcousticDuet,{font_name},{font_size},{duet_primary},{duet_secondary},{outline_ass},{shadow_ass},"
         f"{bold},0,0,0,100,100,{spacing:.1f},0,1,{outline_w:.1f},{shadow_d:.1f},2,{margin_l},{margin_r},{margin_v},1\n"
         f"Style: SongTitle,{font_name},{title_size},{title_ass},{title_ass},{outline_ass},{shadow_ass},"
-        f"0,0,0,0,100,100,0.4,0,1,1.6,1.2,8,60,60,0,1\n"
+        f"0,0,0,0,100,100,0.4,0,1,1.8,1.2,8,60,60,0,1\n"
         f"Style: Watermark,{font_name},{wm_size},{wm_ass},{wm_ass},{outline_ass},{shadow_ass},"
-        f"0,0,0,0,100,100,0.8,0,1,1.2,0.8,8,60,60,0,1\n\n"
+        f"0,0,0,0,100,100,0.8,0,1,1.4,0.9,8,60,60,0,1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
@@ -289,12 +358,49 @@ def generate_ass_content(
             if e_t <= s_t + 0.08:
                 continue
         tag = str(cue.get("tag", "solo")).lower()
-        style_name = "AcousticDuet" if tag in {"duet", "harmony"} else "AcousticMain"
-        wrapped = _balanced_wrap_ass(str(cue["text"]), max_chars=max_chars)
-        events.append(
-            f"Dialogue: 3,{_format_ass_ts(s_t)},{_format_ass_ts(e_t)},{style_name},,0,0,0,,"
-            rf"{{\fad({fade_in},{fade_out})}}{wrapped}"
-        )
+        is_duet = tag in {"duet", "harmony"}
+        style_name = "AcousticDuet" if is_duet else "AcousticMain"
+        words = cue.get("words") or []
+
+        if karaoke_enabled and words and karaoke_style == "word_highlight":
+            active_c = sung_duet if is_duet else sung_main
+            base_c = unsung_duet if is_duet else unsung_main
+            for w_idx, w in enumerate(words):
+                ws = clamp(float(w.get("start", s_t)), s_t, e_t)
+                we = float(words[w_idx + 1]["start"]) if w_idx + 1 < len(words) else e_t
+                we = clamp(max(ws + 0.04, we), ws + 0.04, e_t)
+                fade_tag = ""
+                if w_idx == 0 and w_idx == len(words) - 1:
+                    fade_tag = rf"{{\fad({fade_in},{fade_out})}}"
+                elif w_idx == 0:
+                    fade_tag = rf"{{\fad({fade_in},0)}}"
+                elif w_idx == len(words) - 1:
+                    fade_tag = rf"{{\fad(0,{fade_out})}}"
+                toks: list[str] = []
+                for j, tok in enumerate(words):
+                    if j > 0:
+                        toks.append(str(tok.get("join_before", "")))
+                    t_esc = _escape_ass_text(str(tok.get("text", "")))
+                    if j == w_idx:
+                        toks.append(rf"{{\c{active_c}&}}{t_esc}{{\c{base_c}&}}")
+                    else:
+                        toks.append(rf"{{\c{base_c}&}}{t_esc}")
+                events.append(
+                    f"Dialogue: 3,{_format_ass_ts(ws)},{_format_ass_ts(we)},{style_name},,0,0,0,,"
+                    f"{fade_tag}{''.join(toks)}"
+                )
+        elif karaoke_enabled and words:
+            kf_body = _format_karaoke_kf_line(words, s_t, e_t, max_chars=max_chars)
+            events.append(
+                f"Dialogue: 3,{_format_ass_ts(s_t)},{_format_ass_ts(e_t)},{style_name},,0,0,0,,"
+                rf"{{\fad({fade_in},{fade_out})}}{kf_body}"
+            )
+        else:
+            wrapped = _balanced_wrap_ass(str(cue["text"]), max_chars=max_chars)
+            events.append(
+                f"Dialogue: 3,{_format_ass_ts(s_t)},{_format_ass_ts(e_t)},{style_name},,0,0,0,,"
+                rf"{{\fad({fade_in},{fade_out})}}{wrapped}"
+            )
 
     return header + "\n".join(events) + "\n"
 
@@ -498,7 +604,7 @@ def export_cover_package(
     """Export .fcpxml, .srt, .ass (clean & burned-in with overlays), and cover_package.json."""
     render_cfg = config.get("render") or {}
     resolve_cfg = output_spec or config.get("resolve_export") or {}
-    handle = str((config.get("creator") or {}).get("handle", "@vequalir"))
+    handle = str((config.get("creator") or {}).get("handle", "@koforwarit"))
 
     package_dir = resolve_root / package_name
     package_dir.mkdir(parents=True, exist_ok=True)
